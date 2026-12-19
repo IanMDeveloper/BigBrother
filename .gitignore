@@ -1,6 +1,7 @@
 # Secrets and personal settings
 .env
 config.toml
+*.db
 
 # Downloaded match data
 data/
