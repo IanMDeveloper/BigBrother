@@ -7,6 +7,8 @@ import tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from datetime import datetime, time
+
 import discord
 from aiohttp import web
 from discord import app_commands
@@ -309,8 +311,40 @@ def save_webhook_file(path):
     db.commit()
 
 
+
+probe_count = 0
+
+
+@web.middleware
+async def count_probes(request, handler):
+    global probe_count
+    try:
+        response = await handler(request)
+    except web.HTTPException:
+        probe_count += 1  # unknown page or wrong method (404/405)
+        raise
+    if response.status == 401:
+        probe_count += 1  # bad signature
+    return response
+
+
+@tasks.loop(time=time(hour=23, minute=59, tzinfo=TIMEZONE))
+async def probe_report():
+    global probe_count
+    if config.get("display_probing", False):
+        channel = client.get_channel(CHANNEL_ID)
+        await channel.send(f"{probe_count} failed probing attempts today")
+    probe_count = 0
+
+
+@probe_report.before_loop
+async def wait_for_login_probes():
+    await client.wait_until_ready()
+
+
+
 async def start_webhook_server():
-    app = web.Application()
+    app = web.Application(middlewares=[count_probes])
     app.router.add_post("/webhook", handle_webhook)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -347,6 +381,7 @@ async def setup_hook():
     await tree.sync(guild=GUILD)
     await start_webhook_server()
     check_matches.start()
+    probe_report.start()
 
 
 @client.event
