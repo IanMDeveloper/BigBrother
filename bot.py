@@ -99,10 +99,10 @@ def build_match_message(match_id):
     embeds = []
     files = []
     for i, p in enumerate(players[:10]):
-        letter = grade(p["player"], match_id)
+        letter, score = grade(p["player"], match_id)
         embed = discord.Embed(
             title=p["player"],
-            description=f"Grade **{letter.upper()}** · {p['kills']}/{p['deaths']}/{p['assists']}",
+            description=f"Grade **{letter.upper()}** · {p['kills']}/{p['deaths']}/{p['assists']}\nScore: ({score})",
             color=color,
         )
 
@@ -126,7 +126,7 @@ def build_stats_embed(match_id):
     embed = discord.Embed(title="Full stats", color=game_color(match_id))
 
     for p in players:
-        letter = grade(p["player"], match_id)
+        letter, score = grade(p["player"], match_id)
         lines = [
             f"Grade: {rank_display(letter)} {letter.upper()}",
             f"K/D/A: {p['kills']}/{p['deaths']}/{p['assists']}",

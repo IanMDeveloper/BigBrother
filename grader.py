@@ -71,19 +71,19 @@ def grade(player, matchID):
 
     #P rank scan first
     if (incompetentScore == 0 and stats["deaths"] == 0 and headshotScore == 50 and stats["roundsLost"] == 0 and tkScore == 0 and totalScore >= 500):
-        return "p"
+        return "p", totalScore
     elif (totalScore >= 500):
-        return "s"
+        return "s", totalScore
     elif (totalScore >= 400):
-        return "a"
+        return "a", totalScore
     elif (totalScore >= 300):
-        return "b"
+        return "b", totalScore
     elif (totalScore >= 200):
-        return "c"
+        return "c", totalScore
     elif (totalScore >= 100):
-        return "d"
+        return "d", totalScore
     elif (totalScore >= -100):
-        return "f"
+        return "f", totalScore
     else:
-        return "z"
+        return "z", totalScore
 
