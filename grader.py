@@ -13,10 +13,9 @@ def grade(player, matchID):
     ).fetchone()
     #Consists of kills and assits. Positivley affects grade
     #Opening kills are worth more than a regular kill
-    #Caps at 350
     openingKills = stats["openingKills"]*15 #Each opening kill is worth 15 score (in addition to the 30)
     assistScore = stats["assists"] * 10 #Each assist is worth 10 score
-    killScore = min((stats["kills"]*45)+ openingKills + assistScore,350) #Each kill is worth 45 score
+    killScore = ((stats["kills"]*45)+ openingKills + assistScore) #Each kill is worth 45 score
 
     #Tracks how many of those kills are headshots. Somewhat positively affects grade
     #Caps at 50
