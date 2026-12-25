@@ -23,6 +23,7 @@ TOKEN = os.environ["DISCORD_BOT_TOKEN"]
 CHANNEL_ID = int(os.environ["DISCORD_CHANNEL_ID"])
 GUILD = discord.Object(id=int(os.environ["DISCORD_GUILD_ID"]))
 TIMEZONE = ZoneInfo(config.get("timezone", "UTC"))
+RANKS = "psabcdfz"
 
 db = sqlite3.connect("bigbrother.db")
 db.row_factory = sqlite3.Row
@@ -30,6 +31,27 @@ db.row_factory = sqlite3.Row
 intents = discord.Intents.default()
 client = discord.Client(intents=intents)
 tree = app_commands.CommandTree(client)
+
+RANK_EMOJIS = {}
+
+
+async def sync_rank_emojis():
+    existing = {e.name: e for e in await client.fetch_application_emojis()}
+    for rank in RANKS:
+        name = f"rank_{rank}"
+        if name not in existing:
+            path = f"assets/ranks/{rank}.png"
+            if not os.path.exists(path):
+                print(f"Missing {path}, using the letter instead")
+                continue
+            with open(path, "rb") as f:
+                existing[name] = await client.create_application_emoji(name=name, image=f.read())
+            print(f"Uploaded emoji {name}")
+        RANK_EMOJIS[rank] = str(existing[name])
+
+
+def rank_display(letter):
+    return RANK_EMOJIS.get(letter, letter.upper())
 
 
 def format_time(end_time):
@@ -62,7 +84,7 @@ def build_embed(match_id):
         letter = grade(p["player"], match_id)
         embed.add_field(
             name=p["player"],
-            value=f"{letter.upper()} · {p['kills']}/{p['deaths']}",
+            value=f"{rank_display(letter)} · {p['kills']}/{p['deaths']}",
             inline=True,
         )
 
@@ -78,8 +100,9 @@ def build_stats_embed(match_id):
     embed = discord.Embed(title="Full stats", color=discord.Color.blurple())
 
     for p in players:
+        letter = grade(p["player"], match_id)
         lines = [
-            f"Grade: {grade(p['player'], match_id).upper()}",
+            f"Grade: {rank_display(letter)} {letter.upper()}",
             f"K/D/A: {p['kills']}/{p['deaths']}/{p['assists']}",
             f"Headshots: {p['headshots']}",
             f"Opening kills/deaths: {p['openingKills']}/{p['openingDeaths']}",
@@ -175,9 +198,13 @@ async def testlast(interaction: discord.Interaction):
         embed=build_embed(latest["id"]), view=stats_view(latest["id"])
     )
 
-
 @client.event
 async def setup_hook():
+    try:
+        await sync_rank_emojis()
+    except Exception as e:
+        print("Emoji sync failed, using letters:", e)
+
     client.add_dynamic_items(StatsButton)
     await tree.sync(guild=GUILD)
     check_matches.start()
