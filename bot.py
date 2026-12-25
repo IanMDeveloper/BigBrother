@@ -1,14 +1,18 @@
 import asyncio
+import json
 import os
 import sqlite3
+import sys
 import tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import discord
+from aiohttp import web
 from discord import app_commands
 from discord.ext import tasks
 from dotenv import load_dotenv
+from statscc import StatsCC, verify_webhook, WebhookVerificationError
 
 from database import saveMatches
 from grader import grade
@@ -24,6 +28,10 @@ CHANNEL_ID = int(os.environ["DISCORD_CHANNEL_ID"])
 GUILD = discord.Object(id=int(os.environ["DISCORD_GUILD_ID"]))
 TIMEZONE = ZoneInfo(config.get("timezone", "UTC"))
 RANKS = "psabcdfz"
+WEBHOOK_SECRET = os.environ["STATSCC_WEBHOOK_SECRET"]
+WEBHOOK_PORT = int(os.environ["WEBHOOK_PORT"])
+
+stats = StatsCC(os.environ["STATSCC_API_KEY"])
 
 # Each game gets the next colour in this cycle
 GAME_COLORS = [
@@ -43,6 +51,13 @@ tree = app_commands.CommandTree(client)
 RANK_EMOJIS = {}
 
 
+def log(*args):
+    # PebbleHost's console only shows stderr, so every message goes there
+    print(*args, file=sys.stderr, flush=True)
+
+
+# ---------- Rank emojis ----------
+
 async def sync_rank_emojis():
     existing = {e.name: e for e in await client.fetch_application_emojis()}
     for rank in RANKS:
@@ -50,17 +65,19 @@ async def sync_rank_emojis():
         if name not in existing:
             path = f"assets/ranks/{rank}.png"
             if not os.path.exists(path):
-                print(f"Missing {path}, using the letter instead")
+                log(f"Missing {path}, using the letter instead")
                 continue
             with open(path, "rb") as f:
                 existing[name] = await client.create_application_emoji(name=name, image=f.read())
-            print(f"Uploaded emoji {name}")
+            log(f"Uploaded emoji {name}")
         RANK_EMOJIS[rank] = str(existing[name])
 
 
 def rank_display(letter):
     return RANK_EMOJIS.get(letter, letter.upper())
 
+
+# ---------- Building messages ----------
 
 def game_color(match_id):
     position = db.execute(
@@ -173,6 +190,8 @@ def stats_view(match_id):
     return view
 
 
+# ---------- Posting ----------
+
 async def post_unposted(channel):
     unposted = db.execute("""
         SELECT DISTINCT match_players.matchID
@@ -194,7 +213,9 @@ async def post_unposted(channel):
         db.commit()
 
 
-@tasks.loop(minutes=180)
+# ---------- Daily backup poll (webhooks do the fast posting) ----------
+
+@tasks.loop(minutes=1440)
 async def check_matches():
     try:
         channel = client.get_channel(CHANNEL_ID)
@@ -203,13 +224,101 @@ async def check_matches():
             await asyncio.to_thread(saveMatches)
         await post_unposted(channel)
     except Exception as e:
-        print("Check failed:", e)
+        log("Check failed:", e)
 
 
 @check_matches.before_loop
 async def wait_for_login():
     await client.wait_until_ready()
 
+
+# ---------- Webhooks ----------
+
+async def handle_webhook(request):
+    body = await request.read()
+    try:
+        event = verify_webhook(body, request.headers, WEBHOOK_SECRET)
+    except WebhookVerificationError:
+        log("Webhook rejected: bad signature")
+        return web.Response(status=401)
+
+    log("Webhook verified:", event.type)
+    if event.type == "match.ended":
+        asyncio.create_task(process_match(event.data))
+    return web.Response(status=204)
+
+
+async def process_match(data):
+    try:
+        log("Webhook received for match", data.match_id)
+
+        existing = db.execute(
+            "SELECT id FROM matches WHERE id = ?", (data.match_id,)
+        ).fetchone()
+        if existing is not None:
+            log("Already have it, skipping")
+            return
+
+        # Check each squad member's recent matches for this one
+        # (the webhook's profile IDs can be stale, so use our own list)
+        found = []
+        for pid in config["profile_ids"]:
+            page = await asyncio.to_thread(stats.profiles.list_matches, pid, limit=5)
+            for m in page.items:
+                if m.id == data.match_id:
+                    found.append(m.model_dump(mode="json"))
+            await asyncio.sleep(1)  # sandbox: 1 request per second
+
+        if not found:
+            log("Match not found in squad match lists, skipping")
+            return
+
+        os.makedirs("data/webhooks", exist_ok=True)
+        path = f"data/webhooks/{data.match_id}.json"
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(found, f, indent=2)
+        log("Saved", data.match_id, "for", len(found), "players")
+
+        save_webhook_file(path)
+        channel = client.get_channel(CHANNEL_ID)
+        await post_unposted(channel)
+        log("Posted", data.match_id)
+    except Exception as e:
+        log("Webhook processing failed:", e)
+
+
+def save_webhook_file(path):
+    with open(path, encoding="utf-8") as f:
+        matches = json.load(f)
+
+    for match in matches:
+        me = match["player_summary"]
+        db.execute(
+            "INSERT OR IGNORE INTO matches VALUES (?, ?, ?, ?)",
+            (match["id"], match["map"], match["mode"], match["ended_at"]),
+        )
+        db.execute(
+            "INSERT OR IGNORE INTO match_players VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (match["id"], me["profile_id"], me["username"], me["team"], me["outcome"],
+             me["kills"], me["deaths"], me["assists"], me["team_kills"], me["headshots"],
+             None, None, me["rounds"], me["opening_kills"], me["opening_deaths"],
+             me["forgiven_team_kills"], me["suicides"], me["round_abandons"],
+             me["kills_3k"], me["kills_4k"], me["kills_5k"],
+             me["round_wins"], me["round_losses"], 0),
+        )
+    db.commit()
+
+
+async def start_webhook_server():
+    app = web.Application()
+    app.router.add_post("/webhook", handle_webhook)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", WEBHOOK_PORT).start()
+    log(f"Webhook server listening on port {WEBHOOK_PORT}")
+
+
+# ---------- Commands and startup ----------
 
 @tree.command(name="testlast", description="Show the most recent match", guild=GUILD)
 async def testlast(interaction: discord.Interaction):
@@ -232,16 +341,17 @@ async def setup_hook():
     try:
         await sync_rank_emojis()
     except Exception as e:
-        print("Emoji sync failed, using letters:", e)
+        log("Emoji sync failed, using letters:", e)
 
     client.add_dynamic_items(StatsButton)
     await tree.sync(guild=GUILD)
+    await start_webhook_server()
     check_matches.start()
 
 
 @client.event
 async def on_ready():
-    print(f"Logged in as {client.user}")
+    log(f"Logged in as {client.user}")
 
 
 client.run(TOKEN)
