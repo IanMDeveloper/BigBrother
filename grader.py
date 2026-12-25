@@ -55,6 +55,8 @@ def grade(player, matchID):
 
 
     totalScore = killScore + headshotScore + deathScore + heroicScore + incompetentScore + tkScore
+    totalScore *= 6 / max(stats["rounds"], 4)
+    totalScore = int(totalScore)
     #Standard Ranks
     # S - 500+ score. Should be very hard to attain
     # A - 400-499 score
