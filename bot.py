@@ -25,6 +25,14 @@ GUILD = discord.Object(id=int(os.environ["DISCORD_GUILD_ID"]))
 TIMEZONE = ZoneInfo(config.get("timezone", "UTC"))
 RANKS = "psabcdfz"
 
+# Each game gets the next colour in this cycle
+GAME_COLORS = [
+    discord.Color.red(),
+    discord.Color.blue(),
+    discord.Color.gold(),
+    discord.Color.green(),
+]
+
 db = sqlite3.connect("bigbrother.db")
 db.row_factory = sqlite3.Row
 
@@ -54,42 +62,60 @@ def rank_display(letter):
     return RANK_EMOJIS.get(letter, letter.upper())
 
 
+def game_color(match_id):
+    position = db.execute(
+        "SELECT COUNT(*) FROM matches "
+        "WHERE endTime < (SELECT endTime FROM matches WHERE id = ?)",
+        (match_id,),
+    ).fetchone()[0]
+    return GAME_COLORS[position % len(GAME_COLORS)]
+
+
 def format_time(end_time):
     dt = datetime.fromisoformat(end_time).astimezone(TIMEZONE)
     hour = dt.strftime("%I").lstrip("0")
     return f"{dt.month}/{dt.day}, {hour}:{dt.strftime('%M')}{dt.strftime('%p').lower()}"
 
 
-def build_embed(match_id):
+def build_match_message(match_id):
     match = db.execute(
         "SELECT map, endTime FROM matches WHERE id = ?", (match_id,)
     ).fetchone()
     players = db.execute(
-        "SELECT player, kills, deaths, roundsWon, roundsLost, outcome "
+        "SELECT player, kills, deaths, assists, roundsWon, roundsLost, outcome "
         "FROM match_players WHERE matchID = ?",
         (match_id,),
     ).fetchall()
 
     first = players[0]
     map_name = match["map"].replace("-", " ").title()
-    won = first["outcome"] == "win"
-
-    embed = discord.Embed(
-        title=f"{map_name}: {first['roundsWon']}-{first['roundsLost']} ({format_time(match['endTime'])})",
-        description="Win" if won else "Loss",
-        color=discord.Color.green() if won else discord.Color.red(),
+    result = "Win" if first["outcome"] == "win" else "Loss"
+    content = (
+        f"**{map_name}: {first['roundsWon']}-{first['roundsLost']} {result}** "
+        f"({format_time(match['endTime'])})"
     )
 
-    for p in players:
+    color = game_color(match_id)
+    embeds = []
+    files = []
+    for i, p in enumerate(players[:10]):
         letter = grade(p["player"], match_id)
-        embed.add_field(
-            name=p["player"],
-            value=f"{rank_display(letter)} · {p['kills']}/{p['deaths']}",
-            inline=True,
+        embed = discord.Embed(
+            title=p["player"],
+            description=f"Grade **{letter.upper()}** · {p['kills']}/{p['deaths']}/{p['assists']}",
+            color=color,
         )
 
-    embed.set_footer(text="Powered by stats.cc")
-    return embed
+        path = f"assets/ranks/{letter}.png"
+        if os.path.exists(path):
+            filename = f"rank_{i}.png"
+            files.append(discord.File(path, filename=filename))
+            embed.set_thumbnail(url=f"attachment://{filename}")
+
+        embeds.append(embed)
+
+    embeds[-1].set_footer(text="Powered by stats.cc")
+    return content, embeds, files
 
 
 def build_stats_embed(match_id):
@@ -97,7 +123,7 @@ def build_stats_embed(match_id):
         "SELECT * FROM match_players WHERE matchID = ?", (match_id,)
     ).fetchall()
 
-    embed = discord.Embed(title="Full stats", color=discord.Color.blurple())
+    embed = discord.Embed(title="Full stats", color=game_color(match_id))
 
     for p in players:
         letter = grade(p["player"], match_id)
@@ -158,7 +184,8 @@ async def post_unposted(channel):
 
     for row in unposted:
         match_id = row["matchID"]
-        await channel.send(embed=build_embed(match_id), view=stats_view(match_id))
+        content, embeds, files = build_match_message(match_id)
+        await channel.send(content=content, embeds=embeds, files=files, view=stats_view(match_id))
 
         db.execute(
             "UPDATE match_players SET posted = 1 WHERE matchID = ?",
@@ -194,9 +221,11 @@ async def testlast(interaction: discord.Interaction):
         await interaction.response.send_message("No matches in the database yet.")
         return
 
+    content, embeds, files = build_match_message(latest["id"])
     await interaction.response.send_message(
-        embed=build_embed(latest["id"]), view=stats_view(latest["id"])
+        content=content, embeds=embeds, files=files, view=stats_view(latest["id"])
     )
+
 
 @client.event
 async def setup_hook():
