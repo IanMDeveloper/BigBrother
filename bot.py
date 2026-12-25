@@ -1,0 +1,191 @@
+import asyncio
+import os
+import sqlite3
+import tomllib
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import discord
+from discord import app_commands
+from discord.ext import tasks
+from dotenv import load_dotenv
+
+from database import saveMatches
+from grader import grade
+from requester import fetchMatches
+
+load_dotenv()
+
+with open("config.toml", "rb") as f:
+    config = tomllib.load(f)
+
+TOKEN = os.environ["DISCORD_BOT_TOKEN"]
+CHANNEL_ID = int(os.environ["DISCORD_CHANNEL_ID"])
+GUILD = discord.Object(id=int(os.environ["DISCORD_GUILD_ID"]))
+TIMEZONE = ZoneInfo(config.get("timezone", "UTC"))
+
+db = sqlite3.connect("bigbrother.db")
+db.row_factory = sqlite3.Row
+
+intents = discord.Intents.default()
+client = discord.Client(intents=intents)
+tree = app_commands.CommandTree(client)
+
+
+def format_time(end_time):
+    dt = datetime.fromisoformat(end_time).astimezone(TIMEZONE)
+    hour = dt.strftime("%I").lstrip("0")
+    return f"{dt.month}/{dt.day}, {hour}:{dt.strftime('%M')}{dt.strftime('%p').lower()}"
+
+
+def build_embed(match_id):
+    match = db.execute(
+        "SELECT map, endTime FROM matches WHERE id = ?", (match_id,)
+    ).fetchone()
+    players = db.execute(
+        "SELECT player, kills, deaths, roundsWon, roundsLost, outcome "
+        "FROM match_players WHERE matchID = ?",
+        (match_id,),
+    ).fetchall()
+
+    first = players[0]
+    map_name = match["map"].replace("-", " ").title()
+    won = first["outcome"] == "win"
+
+    embed = discord.Embed(
+        title=f"{map_name}: {first['roundsWon']}-{first['roundsLost']} ({format_time(match['endTime'])})",
+        description="Win" if won else "Loss",
+        color=discord.Color.green() if won else discord.Color.red(),
+    )
+
+    for p in players:
+        letter = grade(p["player"], match_id)
+        embed.add_field(
+            name=p["player"],
+            value=f"{letter.upper()} · {p['kills']}/{p['deaths']}",
+            inline=True,
+        )
+
+    embed.set_footer(text="Powered by stats.cc")
+    return embed
+
+
+def build_stats_embed(match_id):
+    players = db.execute(
+        "SELECT * FROM match_players WHERE matchID = ?", (match_id,)
+    ).fetchall()
+
+    embed = discord.Embed(title="Full stats", color=discord.Color.blurple())
+
+    for p in players:
+        lines = [
+            f"Grade: {grade(p['player'], match_id).upper()}",
+            f"K/D/A: {p['kills']}/{p['deaths']}/{p['assists']}",
+            f"Headshots: {p['headshots']}",
+            f"Opening kills/deaths: {p['openingKills']}/{p['openingDeaths']}",
+            f"3K/4K/Ace: {p['kills3k']}/{p['kills4k']}/{p['kills5k']}",
+            f"Team kills: {p['teamKills']} ({p['forgivenTeamKills']} forgiven)",
+            f"Suicides: {p['suicides']} · Abandons: {p['abandons']}",
+            f"Rounds: {p['roundsWon']} won, {p['roundsLost']} lost",
+        ]
+        embed.add_field(name=p["player"], value="\n".join(lines), inline=True)
+
+    embed.set_footer(text="Powered by stats.cc")
+    return embed
+
+
+class StatsButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"stats:(?P<match_id>[0-9a-f\-]+)",
+):
+    def __init__(self, match_id):
+        super().__init__(
+            discord.ui.Button(
+                label="Request more stats",
+                style=discord.ButtonStyle.secondary,
+                custom_id=f"stats:{match_id}",
+            )
+        )
+        self.match_id = match_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["match_id"])
+
+    async def callback(self, interaction):
+        await interaction.response.send_message(
+            embed=build_stats_embed(self.match_id), ephemeral=True
+        )
+
+
+def stats_view(match_id):
+    view = discord.ui.View(timeout=None)
+    view.add_item(StatsButton(match_id))
+    return view
+
+
+async def post_unposted(channel):
+    unposted = db.execute("""
+        SELECT DISTINCT match_players.matchID
+        FROM match_players
+        JOIN matches ON matches.id = match_players.matchID
+        WHERE match_players.posted = 0
+        ORDER BY matches.endTime
+    """).fetchall()
+
+    for row in unposted:
+        match_id = row["matchID"]
+        await channel.send(embed=build_embed(match_id), view=stats_view(match_id))
+
+        db.execute(
+            "UPDATE match_players SET posted = 1 WHERE matchID = ?",
+            (match_id,),
+        )
+        db.commit()
+
+
+@tasks.loop(minutes=180)
+async def check_matches():
+    try:
+        channel = client.get_channel(CHANNEL_ID)
+        if check_matches.current_loop > 0:
+            await asyncio.to_thread(fetchMatches)
+            await asyncio.to_thread(saveMatches)
+        await post_unposted(channel)
+    except Exception as e:
+        print("Check failed:", e)
+
+
+@check_matches.before_loop
+async def wait_for_login():
+    await client.wait_until_ready()
+
+
+@tree.command(name="testlast", description="Show the most recent match", guild=GUILD)
+async def testlast(interaction: discord.Interaction):
+    latest = db.execute(
+        "SELECT id FROM matches ORDER BY endTime DESC LIMIT 1"
+    ).fetchone()
+
+    if latest is None:
+        await interaction.response.send_message("No matches in the database yet.")
+        return
+
+    await interaction.response.send_message(
+        embed=build_embed(latest["id"]), view=stats_view(latest["id"])
+    )
+
+
+@client.event
+async def setup_hook():
+    client.add_dynamic_items(StatsButton)
+    await tree.sync(guild=GUILD)
+    check_matches.start()
+
+
+@client.event
+async def on_ready():
+    print(f"Logged in as {client.user}")
+
+
+client.run(TOKEN)

@@ -6,3 +6,5 @@ match_limit = 10
 check_every_minutes = 120
 #players = [array of player names]
 players = ["Player1", "Player2","Player3","Player4","Player5"]
+# Timezone for match times, like "America/New_York"
+timezone = "America/New_York"
