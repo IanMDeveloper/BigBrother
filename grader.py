@@ -57,8 +57,8 @@ def grade(player, matchID):
     totalScore *= 6 / max(stats["rounds"], 4)
     totalScore = int(totalScore)
     #Standard Ranks
-    # S - 500+ score. Should be very hard to attain
-    # A - 400-499 score
+    # S - 600+ score. Should be very hard to attain
+    # A - 400-599 score
     # B - 300-399 score
     # C - 200-299 score
     # D - 100-199 score
@@ -71,7 +71,7 @@ def grade(player, matchID):
     #P rank scan first
     if (incompetentScore == 0 and stats["deaths"] == 0 and headshotScore == 50 and stats["roundsLost"] == 0 and tkScore == 0 and totalScore >= 500):
         return "p", totalScore
-    elif (totalScore >= 500):
+    elif (totalScore >= 600):
         return "s", totalScore
     elif (totalScore >= 400):
         return "a", totalScore

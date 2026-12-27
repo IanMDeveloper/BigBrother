@@ -269,6 +269,8 @@ async def process_match(data):
             for m in page.items:
                 if m.id == data.match_id:
                     found.append(m.model_dump(mode="json"))
+            if len(found) == len(data.profiles):
+                break 
             await asyncio.sleep(1)  # sandbox: 1 request per second
 
         if not found:
