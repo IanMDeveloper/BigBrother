@@ -354,10 +354,6 @@ async def probe_report(interaction: discord.Interaction):
     )
 
 
-@probe_report.before_loop
-async def wait_for_login_probes():
-    await client.wait_until_ready()
-
 
 
 async def start_webhook_server():
@@ -399,7 +395,6 @@ async def setup_hook():
     await tree.sync(guild=GUILD)
     await start_webhook_server()
     check_matches.start()
-    probe_report.start()
 
 
 @client.event
