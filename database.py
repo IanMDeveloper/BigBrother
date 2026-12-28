@@ -59,9 +59,12 @@ def saveMatches():
                 (match["id"], match["map"], match["mode"], match["ended_at"]),
             )
             me = match["player_summary"]
+            session = match.get("ranked_session") or match.get("ranked_solo_session")
+            net_elo = session.get("rank_points_delta") if session else None
+            elo = session.get("rank_points") if session else None
             db.execute(
                 "INSERT OR IGNORE INTO match_players VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (match["id"], me["profile_id"], me["username"], me["team"], me["outcome"], me["kills"], me["deaths"], me["assists"], me["team_kills"], me["headshots"], None, None, me["rounds"], me["opening_kills"], me["opening_deaths"], me["forgiven_team_kills"], me["suicides"], me["round_abandons"], me["kills_3k"], me["kills_4k"], me["kills_5k"], me["round_wins"], me["round_losses"], 0),
+                (match["id"], me["profile_id"], me["username"], me["team"], me["outcome"], me["kills"], me["deaths"], me["assists"], me["team_kills"], me["headshots"], elo, net_elo, me["rounds"], me["opening_kills"], me["opening_deaths"], me["forgiven_team_kills"], me["suicides"], me["round_abandons"], me["kills_3k"], me["kills_4k"], me["kills_5k"], me["round_wins"], me["round_losses"], 0),
             )
         counter = counter + 1
 

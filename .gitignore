@@ -3,6 +3,7 @@
 config.toml
 *.db
 
+
 # Downloaded match data
 data/
 sample_matches.json
@@ -10,3 +11,7 @@ sample_matches.json
 # Python files that don't belong in Git
 .venv/
 __pycache__/
+
+# Local tools (Cybersecurity research)
+probelog.py
+test_lookup.py

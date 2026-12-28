@@ -20,6 +20,11 @@ from database import saveMatches
 from grader import grade
 from requester import fetchMatches
 
+try:
+    from probelog import log_probe
+except ImportError:
+    log_probe = None  # optional, not in the public repo. For cybersecurity research not part of this bot
+
 load_dotenv()
 
 with open("config.toml", "rb") as f:
@@ -28,7 +33,6 @@ with open("config.toml", "rb") as f:
 TOKEN = os.environ["DISCORD_BOT_TOKEN"]
 CHANNEL_ID = int(os.environ["DISCORD_CHANNEL_ID"])
 GUILD = discord.Object(id=int(os.environ["DISCORD_GUILD_ID"]))
-TIMEZONE = ZoneInfo(config.get("timezone", "UTC"))
 RANKS = "psabcdfz"
 WEBHOOK_SECRET = os.environ["STATSCC_WEBHOOK_SECRET"]
 WEBHOOK_PORT = int(os.environ["WEBHOOK_PORT"])
@@ -36,6 +40,7 @@ WEBHOOK_PORT = int(os.environ["WEBHOOK_PORT"])
 stats = StatsCC(os.environ["STATSCC_API_KEY"])
 
 # Each game gets the next colour in this cycle
+# Ideally this makes it easier to tell games apart should messages be sent too quickly 
 GAME_COLORS = [
     discord.Color.red(),
     discord.Color.blue(),
@@ -66,11 +71,11 @@ async def sync_rank_emojis():
         name = f"rank_{rank}"
         if name not in existing:
             path = f"assets/ranks/{rank}.png"
-            if not os.path.exists(path):
+            if not os.path.exists(path): # Image file for this rank is missing. Should be formatted as follows, [lowercase letter].png (example: a.png)
                 log(f"Missing {path}, using the letter instead")
                 continue
             with open(path, "rb") as f:
-                existing[name] = await client.create_application_emoji(name=name, image=f.read())
+                existing[name] = await client.create_application_emoji(name=name, image=f.read()) #Adds grade emoji to the discord bot should it not be present yet
             log(f"Uploaded emoji {name}")
         RANK_EMOJIS[rank] = str(existing[name])
 
@@ -91,9 +96,8 @@ def game_color(match_id):
 
 
 def format_time(end_time):
-    dt = datetime.fromisoformat(end_time).astimezone(TIMEZONE)
-    hour = dt.strftime("%I").lstrip("0")
-    return f"{dt.month}/{dt.day}, {hour}:{dt.strftime('%M')}{dt.strftime('%p').lower()}"
+    ts = int(datetime.fromisoformat(end_time).timestamp())
+    return f"<t:{ts}:f>"
 
 
 def build_match_message(match_id):
@@ -101,7 +105,7 @@ def build_match_message(match_id):
         "SELECT map, endTime FROM matches WHERE id = ?", (match_id,)
     ).fetchone()
     players = db.execute(
-        "SELECT player, kills, deaths, assists, roundsWon, roundsLost, outcome "
+        "SELECT player, kills, deaths, assists, roundsWon, roundsLost, outcome, netElo, elo "
         "FROM match_players WHERE matchID = ?",
         (match_id,),
     ).fetchall()
@@ -119,9 +123,13 @@ def build_match_message(match_id):
     files = []
     for i, p in enumerate(players[:10]):
         letter, score = grade(p["player"], match_id)
+        description = f"Grade **{letter.upper()}** · {p['kills']}/{p['deaths']}/{p['assists']}\nScore: ({score})"
+        if p["netElo"] is not None and p["netElo"] != 0:
+            description += f"\nNet RP: {p['netElo']:+d}"
+
         embed = discord.Embed(
             title=p["player"],
-            description=f"Grade **{letter.upper()}** · {p['kills']}/{p['deaths']}/{p['assists']}\nScore: ({score})",
+            description=description,
             color=color,
         )
 
@@ -236,6 +244,9 @@ async def wait_for_login():
 
 # ---------- Webhooks ----------
 
+async def handle_root(request):
+    return web.Response(text="BigBrother is running")
+
 async def handle_webhook(request):
     body = await request.read()
     try:
@@ -301,11 +312,14 @@ def save_webhook_file(path):
             "INSERT OR IGNORE INTO matches VALUES (?, ?, ?, ?)",
             (match["id"], match["map"], match["mode"], match["ended_at"]),
         )
+        session = match.get("ranked_session") or match.get("ranked_solo_session")
+        net_elo = session.get("rank_points_delta") if session else None
+        elo = session.get("rank_points") if session else None
         db.execute(
             "INSERT OR IGNORE INTO match_players VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (match["id"], me["profile_id"], me["username"], me["team"], me["outcome"],
              me["kills"], me["deaths"], me["assists"], me["team_kills"], me["headshots"],
-             None, None, me["rounds"], me["opening_kills"], me["opening_deaths"],
+             elo, net_elo, me["rounds"], me["opening_kills"], me["opening_deaths"],
              me["forgiven_team_kills"], me["suicides"], me["round_abandons"],
              me["kills_3k"], me["kills_4k"], me["kills_5k"],
              me["round_wins"], me["round_losses"], 0),
@@ -322,21 +336,22 @@ async def count_probes(request, handler):
     global probe_count
     try:
         response = await handler(request)
-    except web.HTTPException:
+    except web.HTTPException as e:
         probe_count += 1  # unknown page or wrong method (404/405)
+        if log_probe:
+            log_probe(request, e.status)
         raise
     if response.status == 401:
         probe_count += 1  # bad signature
+        if log_probe:
+            log_probe(request, 401)
     return response
 
-
-@tasks.loop(time=time(hour=23, minute=59, tzinfo=TIMEZONE))
-async def probe_report():
-    global probe_count
-    if config.get("display_probing", False):
-        channel = client.get_channel(CHANNEL_ID)
-        await channel.send(f"{probe_count} failed probing attempts today")
-    probe_count = 0
+@tree.command(name="probe_stats", description="Shows how many probing attempts have failed on the web address since upkeep", guild=GUILD)
+async def probe_report(interaction: discord.Interaction):
+    await interaction.response.send_message(
+        f"{probe_count} failed probing attempts since the bot has been online"
+    )
 
 
 @probe_report.before_loop
@@ -348,6 +363,7 @@ async def wait_for_login_probes():
 async def start_webhook_server():
     app = web.Application(middlewares=[count_probes])
     app.router.add_post("/webhook", handle_webhook)
+    app.router.add_get("/", handle_root)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", WEBHOOK_PORT).start()
