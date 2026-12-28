@@ -339,12 +339,12 @@ async def count_probes(request, handler):
     except web.HTTPException as e:
         probe_count += 1  # unknown page or wrong method (404/405)
         if log_probe:
-            log_probe(request, e.status)
+            await log_probe(request, e.status)
         raise
     if response.status == 401:
         probe_count += 1  # bad signature
         if log_probe:
-            log_probe(request, 401)
+            await log_probe(request, 401)
     return response
 
 @tree.command(name="probe_stats", description="Shows how many probing attempts have failed on the web address since upkeep", guild=GUILD)
@@ -382,6 +382,181 @@ async def testlast(interaction: discord.Interaction):
     await interaction.response.send_message(
         content=content, embeds=embeds, files=files, view=stats_view(latest["id"])
     )
+
+@tree.command(name="profile", description="Shows the stats of a given player", guild=GUILD) # Does not reset after each season (as of now)
+async def profile(interaction: discord.Interaction, player: str):
+    totals = db.execute(
+    "SELECT SUM(kills) AS kills, SUM(deaths) AS deaths, SUM(assists) AS assists "
+    "FROM match_players WHERE player = ?",
+    (player,),
+    ).fetchone()
+    if totals["kills"] is None:
+        await interaction.response.send_message(f"No games found for {player}.")
+        return
+    kills = totals["kills"]
+    deaths = totals["deaths"]
+    assists = totals["assists"]
+    if (deaths != 0):
+        kd = kills/deaths
+    else:
+        kd = kills
+
+    row = db.execute(
+    "SELECT match_players.elo "
+    "FROM match_players "
+    "JOIN matches ON matches.id = match_players.matchID "
+    "WHERE match_players.player = ? AND match_players.elo IS NOT NULL "
+    "ORDER BY matches.endTime DESC "
+    "LIMIT 1",
+    (player,),
+    ).fetchone()
+
+    latest_elo = row['elo'] if row else None
+    if (latest_elo == None):
+        color =discord.Color.dark_grey() # Unranked
+    elif (latest_elo < 1500):
+        color = discord.Color.red() # Copper
+    elif (latest_elo < 2000):
+        color = discord.Color.orange() # Bronze
+    elif (latest_elo < 2500):
+        color = discord.Color.light_grey() # Silver
+    elif (latest_elo < 3000):
+        color = discord.Color.yellow() # Gold
+    elif (latest_elo < 3500):
+        color = discord.Color.teal() # Platinum
+    elif (latest_elo < 4000):
+        color = discord.Color.brand_green() # Emerald
+    elif (latest_elo < 4500):
+        color = discord.Color.magenta() # Diamond
+    else:
+        color = discord.Color.pink() # Champion
+
+    rows = db.execute(
+    "SELECT kills FROM match_players WHERE player = ?", #pretty sure this can be any stat
+        (player,),
+    ).fetchall()
+
+    gamesPlayed = 0
+    for row in rows:
+        gamesPlayed = gamesPlayed + 1
+
+
+    rows = db.execute(
+    "SELECT elo FROM match_players WHERE player = ?",
+        (player,),
+    ).fetchall()
+    
+    peak_elo = 0
+    for row in rows:
+        if (row['elo'] != None and row['elo'] > peak_elo):
+            peak_elo = row['elo']
+
+    
+    description = (
+        f"Games Tracked: {gamesPlayed}\n"
+        f"K/D/A: {kills}/{deaths}/{assists}\n"
+        f"K/D: {kd:.2f}\n\n"
+        f"Current Elo: {latest_elo}\n"
+        f"Peak Elo: {peak_elo}"
+    )
+
+    #Official stats (Ubisoft stats)
+    official = discord.Embed( # Will have an image of their rank once my own artwork for it is finished
+                title=player + "'s Official Stats",
+                description=description,
+                color=color, # Will persist between embeds for visual clarity
+            )
+
+    #=========== BOT STATS ===========
+    average_grade = 0
+    p_counter = 0
+    s_counter = 0
+    a_counter = 0
+    b_counter = 0
+    c_counter = 0
+    d_counter = 0
+    f_counter = 0
+    z_counter = 0
+
+    rows = db.execute(
+        "SELECT matchID FROM match_players WHERE player = ?", 
+            (player,),
+        ).fetchall()
+    for row in rows:
+        found_grade, score = grade(player, row['matchID'])
+        average_grade = average_grade + score
+        if (found_grade == 'p'): p_counter = p_counter + 1
+        elif (found_grade == 's'): s_counter = s_counter + 1
+        elif (found_grade == 'a'): a_counter = a_counter + 1
+        elif (found_grade == 'b'): b_counter = b_counter + 1
+        elif (found_grade == 'c'): c_counter = c_counter + 1
+        elif (found_grade == 'd'): d_counter = d_counter + 1
+        elif (found_grade == 'f'): f_counter = f_counter + 1
+        elif (found_grade == 'z'): z_counter = z_counter + 1
+
+
+    average_grade = int(average_grade/gamesPlayed) # gamesPlayed can't be 0 here, the check at the top already returned
+
+    # Needs to be updated should grade requirements change too. P and Z are not to appear
+    if (average_grade > 599):
+        letter = "s"
+    elif (average_grade > 399):
+        letter = "a"
+    elif (average_grade > 299):
+        letter = "b"
+    elif (average_grade > 199):
+        letter = "c"
+    elif (average_grade > 99):
+        letter = "d"
+    else:
+        letter = "f"
+
+    description = (
+        f"Average Grade: {letter.upper()}\n"
+        f"Average Score: {average_grade}"
+    )
+
+    if p_counter > 0: description += f"\n{rank_display('p')}: {p_counter}" # P is a "secret rank", so it is hidden by default
+    description += f"\n{rank_display('s')}: {s_counter}"
+    description += f"\n{rank_display('a')}: {a_counter}"
+    description += f"\n{rank_display('b')}: {b_counter}"
+    description += f"\n{rank_display('c')}: {c_counter}"
+    description += f"\n{rank_display('d')}: {d_counter}"
+    description += f"\n{rank_display('f')}: {f_counter}"
+    if z_counter > 0: description += f"\n{rank_display('z')}: {z_counter}" # Z is a "secret rank", so it is hidden by default
+
+
+    #Unofficial stats (BigBrother's grades)
+    unofficial = discord.Embed(
+        title=player + "'s Unofficial Stats",
+        description=description,
+        color=color,
+    )
+
+    path = f"assets/ranks/{letter}.png"
+    if os.path.exists(path):
+        file = discord.File(path, filename="rank.png")
+        unofficial.set_thumbnail(url="attachment://rank.png")
+        await interaction.response.send_message(embeds=[official, unofficial], file=file)
+    else:
+        await interaction.response.send_message(embeds=[official, unofficial])
+
+
+
+@profile.autocomplete("player")
+async def profile_player_autocomplete(interaction: discord.Interaction, current: str):
+    rows = db.execute("SELECT DISTINCT player FROM match_players").fetchall()
+    return [
+        app_commands.Choice(name=row["player"], value=row["player"])
+        for row in rows
+        if current.lower() in row["player"].lower()
+    ][:25]
+
+
+
+
+
+
 
 
 @client.event
