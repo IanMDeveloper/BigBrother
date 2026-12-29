@@ -553,12 +553,6 @@ async def profile_player_autocomplete(interaction: discord.Interaction, current:
     ][:25]
 
 
-
-
-
-
-
-
 @client.event
 async def setup_hook():
     try:
