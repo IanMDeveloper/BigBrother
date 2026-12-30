@@ -41,7 +41,7 @@ You will need to add your friends (or whoever is to be tracked) as “profiles�
 (Please note that applying for production will remove your free webhook at the benefit of your daily rate limit being increased from 100 a day to roughly 250. I do not advise doing this unless you plan on paying for the hobby tier webhook)
 * BigBrother is not affiliated with Tracker Network
 
-### Config explained
+### Config Explained
 - Platform: The platform where games are played. If a console player is playing in pc lobbies, specify pc. Try not to mix and match pc and console versions.
 
 - match_limit: For the polling version of the bot (coming soon™). Advised to set it to 10. This is the amount of matches that will be scanned at once
