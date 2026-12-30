@@ -40,7 +40,7 @@ WEBHOOK_PORT = int(os.environ["WEBHOOK_PORT"])
 
 stats = StatsCC(os.environ["STATSCC_API_KEY"])
 
-VERSION = "v0.4.0"
+VERSION = "0.4.0"
 
 
 # Each game gets the next colour in this cycle
