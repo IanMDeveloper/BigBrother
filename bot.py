@@ -374,6 +374,9 @@ async def start_webhook_server():
 
 # ---------- Commands and startup ----------
 
+def as_tuple(v):
+    return tuple(int(x) for x in v.split("."))
+
 async def latest_version():
     try:
         async with ClientSession(timeout=ClientTimeout(total=5)) as session:
