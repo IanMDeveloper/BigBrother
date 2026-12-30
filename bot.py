@@ -5,7 +5,8 @@ import sqlite3
 import sys
 import tomllib
 from datetime import datetime
-from zoneinfo import ZoneInfo
+from aiohttp import ClientSession, ClientTimeout
+
 
 from datetime import datetime, time
 
@@ -38,6 +39,9 @@ WEBHOOK_SECRET = os.environ["STATSCC_WEBHOOK_SECRET"]
 WEBHOOK_PORT = int(os.environ["WEBHOOK_PORT"])
 
 stats = StatsCC(os.environ["STATSCC_API_KEY"])
+
+VERSION = "v0.4.0"
+
 
 # Each game gets the next colour in this cycle
 # Ideally this makes it easier to tell games apart should messages be sent too quickly 
@@ -307,6 +311,8 @@ def save_webhook_file(path):
         matches = json.load(f)
 
     for match in matches:
+        if match.get("end_reason") != "finished": # A cancelled game
+            continue
         me = match["player_summary"]
         db.execute(
             "INSERT OR IGNORE INTO matches VALUES (?, ?, ?, ?)",
@@ -367,6 +373,66 @@ async def start_webhook_server():
 
 
 # ---------- Commands and startup ----------
+
+async def latest_version():
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=5)) as session:
+            async with session.get("https://api.github.com/repos/IanMDeveloper/BigBrother/releases/latest") as resp:
+                if resp.status != 200:
+                    return None
+                data = await resp.json()
+                return data["tag_name"].lstrip("v")
+    except Exception:
+        return None
+
+
+@tree.command(name="about", description="Information regarding the bot", guild=GUILD)
+async def about(interaction: discord.Interaction):
+    await interaction.response.defer()
+    title = "About Big Brother"
+    latest = await latest_version()
+    embeds = []
+
+    if latest is None:
+        version_line = f"Version: {VERSION}"
+    elif as_tuple(latest) > as_tuple(VERSION):
+        version_line = f"Version: {VERSION} (update available: {latest})"
+    else:
+        version_line = f"Version: {VERSION} (up to date)"
+
+    description = (
+        f"A discord bot to track and grade your friends in R6!\n"
+        f"Github: https://api.github.com/repos/IanMDeveloper/BigBrother/releases/latest\n" 
+        + version_line +
+        "\n\nThank you so much for using my bot, it really means a lot to me!\nKeep pushing to champ, you got this!"
+        )
+    embed = discord.Embed(
+                title=title,
+                description=description,
+                color=discord.Color.green(),
+            )
+    embeds.append(embed)
+    embeds[-1].set_footer(text="Powered by stats.cc. Not affiliated with stats.cc or Ubisoft")
+
+    await interaction.followup.send(embed=embed)
+
+
+@tree.command(name="help", description="List of commands", guild=GUILD)
+async def help(interaction: discord.Interaction):
+        title = "List of commands:"
+        description = (
+        f"/help - A list of commands\n"
+        f"/about - Information regarding the bot\n"
+        f"/profile - Displays information regarding a player\n"
+        f"/testlast - A developer command displaying the last played game\n"
+        )
+
+        embed = discord.Embed(
+            title=title,
+            description=description,
+            color=discord.Color.green(),
+                    )
+        await interaction.response.send_message(embed=embed)
 
 @tree.command(name="testlast", description="Show the most recent match", guild=GUILD)
 async def testlast(interaction: discord.Interaction):

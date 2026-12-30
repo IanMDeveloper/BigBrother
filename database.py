@@ -54,6 +54,8 @@ def saveMatches():
         with open("data/" + config["players"][counter] + ".json", encoding="utf-8") as f:
             matches = json.load(f)
         for match in matches:
+            if match.get("end_reason") != "finished": # Game is cancelled for example
+                continue
             db.execute(
                 "INSERT OR IGNORE INTO matches VALUES (?, ?, ?, ?)",
                 (match["id"], match["map"], match["mode"], match["ended_at"]),
