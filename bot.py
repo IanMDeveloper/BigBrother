@@ -258,8 +258,8 @@ class scoreSummaryButton(
 def stats_view(match_id):
     view = discord.ui.View(timeout=None)
     view.add_item(StatsButton(match_id))
+    view.add_item(scoreSummaryButton(match_id))
     return view
-
 
 # ---------- Posting ----------
 
