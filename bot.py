@@ -40,7 +40,7 @@ WEBHOOK_PORT = int(os.environ["WEBHOOK_PORT"])
 
 stats = StatsCC(os.environ["STATSCC_API_KEY"])
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 
 # Each game gets the next colour in this cycle
@@ -69,6 +69,21 @@ def log(*args):
 
 # ---------- Rank emojis ----------
 
+SIEGE_RANK_EMOJIS = {}
+
+async def sync_emoji_folder(folder, prefix, store):
+    existing = {e.name: e for e in await client.fetch_application_emojis()}
+    for filename in sorted(os.listdir(folder)):
+        if not filename.endswith(".png"):
+            continue
+        key = filename[:-4]              # "copper1.png" -> "copper1"
+        name = f"{prefix}{key}"          # -> "sr_copper1"
+        if name not in existing:
+            with open(os.path.join(folder, filename), "rb") as f:
+                existing[name] = await client.create_application_emoji(name=name, image=f.read())
+            log(f"Uploaded emoji {name}")
+        store[key] = str(existing[name])
+
 async def sync_rank_emojis():
     existing = {e.name: e for e in await client.fetch_application_emojis()}
     for rank in RANKS:
@@ -87,6 +102,40 @@ async def sync_rank_emojis():
 def rank_display(letter):
     return RANK_EMOJIS.get(letter, letter.upper())
 
+def rank_key(elo):
+    rankString = ""
+    if elo is None or elo == 0:
+        rankString = "unranked" # no ranked data or still in placements
+        return rankString
+    if elo < 1500: rankString = "copper"
+    elif elo < 2000: rankString = "bronze"
+    elif elo < 2500: rankString = "silver"
+    elif elo < 3000: rankString = "gold"
+    elif elo < 3500: rankString = "plat"
+    elif elo < 4000: rankString = "emerald"
+    elif elo < 4500: rankString = "diamond"
+    else: rankString = "champ"
+
+    bracketElo = elo % 1000
+    if (bracketElo >= 500):
+        bracketElo = bracketElo - 500
+    if (elo < 4500): # Seperate from champ since champ can have infinite elo
+        if (bracketElo < 100): rankString = rankString + "5"
+        elif (bracketElo < 200): rankString = rankString + "4"
+        elif (bracketElo < 300): rankString = rankString + "3"
+        elif (bracketElo < 400): rankString = rankString + "2"
+        else: rankString = rankString + "1"
+    else:
+        if (elo < 4600): rankString = rankString + "5"
+        elif (elo < 4700): rankString = rankString + "4"
+        elif (elo < 4800): rankString = rankString + "3"
+        elif (elo < 4900): rankString = rankString + "2"
+        else: rankString = rankString + "1"
+
+    return rankString
+
+def rank_to_emoji(elo):
+    return SIEGE_RANK_EMOJIS.get(rank_key(elo), "")
 
 # ---------- Building messages ----------
 
@@ -512,7 +561,7 @@ async def testlast(interaction: discord.Interaction):
 @tree.command(name="profile", description="Shows the stats of a given player", guild=GUILD) # Does not reset after each season (as of now)
 async def profile(interaction: discord.Interaction, player: str):
     totals = db.execute(
-    "SELECT SUM(kills) AS kills, SUM(deaths) AS deaths, SUM(assists) AS assists, SUM(rounds) AS rounds,"
+    "SELECT SUM(kills) AS kills, SUM(deaths) AS deaths, SUM(assists) AS assists, SUM(rounds) AS rounds "
     "FROM match_players WHERE player = ?",
     (player,),
     ).fetchone()
@@ -583,9 +632,9 @@ async def profile(interaction: discord.Interaction, player: str):
         f"Games Tracked: {gamesPlayed}\n"
         f"K/D/A: {kills}/{deaths}/{assists}\n"
         f"K/D: {kd:.2f}\n\n"
-        f"KPR: {(kills/rounds):.2f}"
-        f"Current Elo: {latest_elo}\n"
-        f"Peak Elo: {peak_elo}"
+        f"KPR: {(kills/rounds):.2f}\n"
+        f"Current Elo: {latest_elo} {rank_to_emoji(latest_elo)}\n"
+        f"Peak Elo: {peak_elo} {rank_to_emoji(peak_elo)}"
     )
 
     #Official stats (Ubisoft stats)
@@ -661,13 +710,19 @@ async def profile(interaction: discord.Interaction, player: str):
         color=color,
     )
 
-    path = f"assets/ranks/{letter}.png"
-    if os.path.exists(path):
-        file = discord.File(path, filename="rank.png")
-        unofficial.set_thumbnail(url="attachment://rank.png")
-        await interaction.response.send_message(embeds=[official, unofficial], file=file)
-    else:
-        await interaction.response.send_message(embeds=[official, unofficial])
+    files = []
+
+    rank_path = f"assets/siege_ranks/{rank_key(latest_elo)}.png"
+    if os.path.exists(rank_path):
+        files.append(discord.File(rank_path, filename="siege_rank.png"))
+        official.set_thumbnail(url="attachment://siege_rank.png")
+
+    grade_path = f"assets/ranks/{letter}.png"
+    if os.path.exists(grade_path):
+        files.append(discord.File(grade_path, filename="grade.png"))
+        unofficial.set_thumbnail(url="attachment://grade.png")
+
+    await interaction.response.send_message(embeds=[official, unofficial], files=files)
 
 
 
@@ -686,9 +741,14 @@ async def setup_hook():
     try:
         await sync_rank_emojis()
     except Exception as e:
-        log("Emoji sync failed, using letters:", e)
+        log("Grade emoji sync failed, using letters:", e)
 
-    client.add_dynamic_items(StatsButton)
+    try:
+        await sync_emoji_folder("assets/siege_ranks", "sr_", SIEGE_RANK_EMOJIS)
+    except Exception as e:
+        log("Siege rank emoji sync failed:", e)
+
+    client.add_dynamic_items(StatsButton, scoreSummaryButton)
     await tree.sync(guild=GUILD)
     await start_webhook_server()
     check_matches.start()
