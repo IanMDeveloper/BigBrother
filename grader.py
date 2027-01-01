@@ -34,7 +34,7 @@ def grade_breakdown(player, matchID):
     fourKs = stats["kills4k"]*65 #worth 65 bonus score
     aces = stats["kills5k"]*130 #worth 130 bonus score
     heroicScore = threeKs + fourKs + aces
-    breakdown["Multi-Kill Bonus"] = heroicScore
+    breakdown["Multi-Kill Bonus"] = killScore
 
     #Tracks how many of deaths the user has. Negatively affects grade
     #Some deaths are forgiven should they have enough kills. One death is forgiven per 4 kills
@@ -55,10 +55,10 @@ def grade_breakdown(player, matchID):
     suicides = stats["suicides"]*-25 # -25 score
     abandons = stats["abandons"]*-50 # -50 score
     incompetentScore = suicides + abandons
-    breakdown["Incometent Penalty"] = incompetentScore
+    breakdown["Incompetent Penalty"] = incompetentScore
 
     roundMult = (6 / max(stats["rounds"], 4)) ** 0.65
-    breakdown["Incometent Scaling"] = roundMult
+    breakdown["Round Scaling"] = round(roundMult, 2)
 
     totalScore = killScore + headshotScore + deathScore + heroicScore + incompetentScore + tkScore
     totalScore *= roundMult
