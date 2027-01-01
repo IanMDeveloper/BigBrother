@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 from statscc import StatsCC, verify_webhook, WebhookVerificationError
 
 from database import saveMatches
-from grader import grade
+from grader import grade, grade_breakdown
 from requester import fetchMatches
 
 try:
@@ -40,7 +40,7 @@ WEBHOOK_PORT = int(os.environ["WEBHOOK_PORT"])
 
 stats = StatsCC(os.environ["STATSCC_API_KEY"])
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 
 # Each game gets the next colour in this cycle
@@ -109,7 +109,7 @@ def build_match_message(match_id):
         "SELECT map, endTime FROM matches WHERE id = ?", (match_id,)
     ).fetchone()
     players = db.execute(
-        "SELECT player, kills, deaths, assists, roundsWon, roundsLost, outcome, netElo, elo "
+        "SELECT player, kills, deaths, assists, roundsWon, roundsLost, outcome, netElo, elo, rounds "
         "FROM match_players WHERE matchID = ?",
         (match_id,),
     ).fetchall()
@@ -122,12 +122,27 @@ def build_match_message(match_id):
         f"({format_time(match['endTime'])})"
     )
 
+
     color = game_color(match_id)
     embeds = []
     files = []
     for i, p in enumerate(players[:10]):
+        if (p['deaths'] == 0):
+            kd = p['kills'] # P rank viable
+        else:
+            kd = p['kills']/p['deaths']
+        kd = round(kd, 2)
+
+        if (p['rounds'] == 0):
+            kpr = 0 # Should NEVER happen, since 0 round games are not logged
+        else:
+            kpr = p['kills']/p['rounds']
+        kpr = round(kpr, 2)
         letter, score = grade(p["player"], match_id)
-        description = f"Grade **{letter.upper()}** · {p['kills']}/{p['deaths']}/{p['assists']}\nScore: ({score})"
+        description = (f"Grade **{letter.upper()}** · {p['kills']}/{p['deaths']}/{p['assists']}\nScore: ({score})\n"
+        f"K/D: {kd}\n"
+        f"KPR: {kpr}"
+        )
         if p["netElo"] is not None and p["netElo"] != 0:
             description += f"\nNet RP: {p['netElo']:+d}"
 
@@ -154,7 +169,7 @@ def build_stats_embed(match_id):
         "SELECT * FROM match_players WHERE matchID = ?", (match_id,)
     ).fetchall()
 
-    embed = discord.Embed(title="Full stats", color=game_color(match_id))
+    embed = discord.Embed(title="Full Stats", color=game_color(match_id))
 
     for p in players:
         letter, score = grade(p["player"], match_id)
@@ -171,6 +186,24 @@ def build_stats_embed(match_id):
         embed.add_field(name=p["player"], value="\n".join(lines), inline=True)
 
     embed.set_footer(text="Powered by stats.cc")
+    return embed
+
+def build_score_summary(match_id):
+    players = db.execute(
+        "SELECT * FROM match_players WHERE matchID = ?", (match_id,)
+    ).fetchall()
+
+    embed = discord.Embed(title="Score Breakdown", color=game_color(match_id))
+
+    for p in players:
+        letter, score, breakdown = grade_breakdown(p["player"], match_id)
+        lines = []
+        for name, value in breakdown.items():
+            if name == "Round Scaling":
+                lines.append(f"{name}: ×{value:.2f}")
+            else:
+                lines.append(f"{name}: {value:+}")
+        embed.add_field(name=p["player"], value="\n".join(lines), inline=True)
     return embed
 
 
@@ -196,6 +229,30 @@ class StatsButton(
         await interaction.response.send_message(
             embed=build_stats_embed(self.match_id), ephemeral=True
         )
+
+class scoreSummaryButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"score summary:(?P<match_id>[0-9a-f\-]+)",
+):
+    def __init__(self, match_id):
+        super().__init__(
+            discord.ui.Button(
+                label="Score summary",
+                style=discord.ButtonStyle.secondary,
+                custom_id=f"score summary:{match_id}",
+            )
+        )
+        self.match_id = match_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["match_id"])
+
+    async def callback(self, interaction):
+        await interaction.response.send_message(
+            embed=build_score_summary(self.match_id), ephemeral=True
+        )
+
 
 
 def stats_view(match_id):
@@ -455,7 +512,7 @@ async def testlast(interaction: discord.Interaction):
 @tree.command(name="profile", description="Shows the stats of a given player", guild=GUILD) # Does not reset after each season (as of now)
 async def profile(interaction: discord.Interaction, player: str):
     totals = db.execute(
-    "SELECT SUM(kills) AS kills, SUM(deaths) AS deaths, SUM(assists) AS assists "
+    "SELECT SUM(kills) AS kills, SUM(deaths) AS deaths, SUM(assists) AS assists, SUM(rounds) AS rounds,"
     "FROM match_players WHERE player = ?",
     (player,),
     ).fetchone()
@@ -465,6 +522,7 @@ async def profile(interaction: discord.Interaction, player: str):
     kills = totals["kills"]
     deaths = totals["deaths"]
     assists = totals["assists"]
+    rounds = totals["rounds"]
     if (deaths != 0):
         kd = kills/deaths
     else:
@@ -525,6 +583,7 @@ async def profile(interaction: discord.Interaction, player: str):
         f"Games Tracked: {gamesPlayed}\n"
         f"K/D/A: {kills}/{deaths}/{assists}\n"
         f"K/D: {kd:.2f}\n\n"
+        f"KPR: {(kills/rounds):.2f}"
         f"Current Elo: {latest_elo}\n"
         f"Peak Elo: {peak_elo}"
     )
