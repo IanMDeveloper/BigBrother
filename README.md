@@ -120,6 +120,10 @@ A: The bot will reach 1.0 when I feel like it is in a state where I am satisfied
 
 A: While I was developing the bot, I saw an intriguing amount of bot traffic on my domain. Almost 5000 bot probes in one day! In an effort to learn more about those probes, there is a separate probelog.py not included in the repo that logs these connections in a JSON for analysis. I am considering releasing this file separately, since it has nothing to do with the BigBrother project. Just be careful with the logs, many of those probes appear to be malicious
 
+**Q: Why did you choose the name "BigBrother"?**
+
+A: This bot is named after Lion's EE-ONE-D, or as he nicknames it, "Big Brother". Yes, Lion is most likely referencing George Orwell's 1984. Big Brother is always watching
+
 ## Credits
 The project is powered by stats.cc API. This project is NOT affiliated with Ubisoft or stats.cc.
 MIT, see LICENSE 
