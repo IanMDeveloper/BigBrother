@@ -108,6 +108,10 @@ A: The rate limit prevents me from hosting this bot to the public without a high
 
 A: There are a few problems with the grading system, some of which I cannot fix. Take a Monty player with the goal of planting the defuser. I cannot track if Monty planted the defuser in the API, really I only see stats regarding kills and round wins. As a result, all I can go off of is that this player got very few kills, and potentially died many times. I am actively looking into solutions for this issue, and there are many other cases similar to this one. Remember, the grades are just for fun, so please don’t feel bad if the bot gives you an F. You are always free to change the grading system. grader.py is very well documented and configurable
 
+**Q: How do I acquire this hidden P rank?**
+
+A: Reaching P rank has additional requirements beyond S rank. You need the minimum score needed for S rank, zero deaths, zero rounds lost, zero team kills, and zero disconnects. Pretty much what would be considered a perfect game
+
 **Q: When will the bot reach 1.0?**
 
 A: The bot will reach 1.0 when I feel like it is in a state where I am satisfied with other users using the bot. Currently I have been working hard at updating the bot, so things rapidly change. This doesn’t mean I am suggesting you avoid the bot until it reaches 1.0, just know that it will not be in its desired state until then

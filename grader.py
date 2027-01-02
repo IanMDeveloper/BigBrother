@@ -34,7 +34,7 @@ def grade_breakdown(player, matchID):
     fourKs = stats["kills4k"]*65 #worth 65 bonus score
     aces = stats["kills5k"]*130 #worth 130 bonus score
     heroicScore = threeKs + fourKs + aces
-    breakdown["Multi-Kill Bonus"] = killScore
+    breakdown["Multi-Kill Bonus"] = heroicScore
 
     #Tracks how many of deaths the user has. Negatively affects grade
     #Some deaths are forgiven should they have enough kills. One death is forgiven per 4 kills
@@ -65,7 +65,7 @@ def grade_breakdown(player, matchID):
     totalScore = int(totalScore)
     breakdown["Final Score"] = totalScore
 
-    if (incompetentScore == 0 and stats["deaths"] == 0 and headshotScore == 50 and stats["roundsLost"] == 0 and tkScore == 0 and totalScore >= 500):
+    if (incompetentScore == 0 and stats["deaths"] == 0 and stats["roundsLost"] == 0 and tkScore == 0 and totalScore >= 600):
         letter = "p"
     elif (totalScore >= 600):
         letter = "s"
